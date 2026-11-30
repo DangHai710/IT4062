@@ -1,0 +1,7 @@
+# Binaries and outputs
+GK/server
+GK/client
+GK/mini/mini_server
+GK/mini/mini_client
+__pycache__/
+*.pyc
