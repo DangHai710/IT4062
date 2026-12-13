@@ -30,6 +30,7 @@
 #define MAX_LINE 1024
 #define PRODUCT_COUNT 3
 
+/* Mô tả một sản phẩm; mảng products bên dưới là kho hàng trong bộ nhớ. */
 typedef struct {
     char id[4];
     char name[16];
@@ -41,6 +42,7 @@ typedef struct {
     int socket_fd;
 } ClientArgument;
 
+/* Dữ liệu dùng chung giữa các thread xử lý client. */
 static Product products[PRODUCT_COUNT] = {
     {"P01", "Mouse", 100000, 10},
     {"P02", "Keyboard", 200000, 20},
@@ -72,6 +74,7 @@ static int send_all(int socket_fd, const char *data, size_t length)
 
 static int send_line(int socket_fd, const char *line)
 {
+    /* Quy ước phản hồi dạng dòng: caller phải đưa newline vào cuối chuỗi. */
     return send_all(socket_fd, line, strlen(line));
 }
 
@@ -143,7 +146,7 @@ static int send_product_list(int socket_fd)
 {
     Product snapshot[PRODUCT_COUNT];
 
-    /* Chụp tồn kho trong vùng khóa để các dòng phản hồi nhất quán. */
+    /* Chụp toàn bộ kho trong vùng khóa; gửi snapshot sau khi nhả khóa. */
     pthread_mutex_lock(&data_mutex);
     memcpy(snapshot, products, sizeof(snapshot));
     pthread_mutex_unlock(&data_mutex);
@@ -170,6 +173,7 @@ static int send_product_list(int socket_fd)
 /* NHIEM_VU_2 + NHIEM_VU_4 + NHIEM_VU_5: luồng riêng cho từng client. */
 static void *handle_client(void *argument)
 {
+    /* Hàm chạy trong thread riêng; socket và username thuộc phiên client này. */
     ClientArgument *client = argument;
     int socket_fd = client->socket_fd;
     free(client);
@@ -205,6 +209,7 @@ static void *handle_client(void *argument)
             token_count++;
         }
 
+        /* Không có lệnh hoặc sai số tham số sẽ nhận phản hồi BAD_REQUEST. */
         if (token_count == 0) {
             if (send_line(socket_fd, "400 BAD_REQUEST\n") < 0)
                 break;
@@ -252,7 +257,7 @@ static void *handle_client(void *argument)
                 } else {
                     char response[64];
 
-                    /* NHIEM_VU_6: kiểm tra và cập nhật tồn kho trong cùng một khóa. */
+                    /* Kiểm tra và trừ tồn kho nguyên tử để các đơn hàng không vượt kho. */
                     pthread_mutex_lock(&data_mutex);
                     if (products[index].stock < quantity) {
                         pthread_mutex_unlock(&data_mutex);
@@ -313,6 +318,7 @@ static int parse_port(const char *text, unsigned short *port)
 
 int main(int argc, char **argv)
 {
+    /* Cổng lắng nghe được truyền vào khi chạy mini_server. */
     if (argc != 2) {
         fprintf(stderr, "Usage: %s <port>\n", argv[0]);
         return EXIT_FAILURE;
@@ -327,7 +333,7 @@ int main(int argc, char **argv)
     /* NHIEM_VU_7: tránh SIGPIPE làm server chết khi client đột ngột mất. */
     signal(SIGPIPE, SIG_IGN);
 
-    /* NHIEM_VU_1: TẠO socket TCP. */
+    /* Tạo socket TCP, bật tái sử dụng cổng, rồi gắn địa chỉ và bắt đầu listen. */
     int server_socket = socket(AF_INET, SOCK_STREAM, 0);
     if (server_socket < 0) {
         perror("socket");

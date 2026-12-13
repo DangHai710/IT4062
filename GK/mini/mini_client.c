@@ -22,6 +22,8 @@
 
 #define MAX_LINE 1024
 
+/* Gửi hết một lệnh/response kể cả khi send() gửi thiếu. */
+
 /* NHIEM_VU_8: send() có thể chỉ gửi một phần -> gọi lại phần còn lại. */
 static int send_all(int socket_fd, const char *data, size_t length)
 {
@@ -71,6 +73,7 @@ static int receive_line(int socket_fd, char line[MAX_LINE])
 /* NHIEM_VU_1: kiểm tra tham số port trước khi gọi socket/connect. */
 static int parse_port(const char *text, unsigned long *port)
 {
+    /* Chuyển chuỗi port thành số và từ chối giá trị ngoài phạm vi TCP. */
     char *end = NULL;
     errno = 0;
     unsigned long value = strtoul(text, &end, 10);
@@ -95,6 +98,7 @@ static int command_is(const char *line, const char *name)
 
 int main(int argc, char **argv)
 {
+    /* Tham số đầu tiên là IP/hostname server, tham số thứ hai là port. */
     if (argc != 3) {
         fprintf(stderr, "Usage: %s <server_ip> <port>\n", argv[0]);
         return EXIT_FAILURE;
@@ -106,7 +110,7 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
-    /* NHIEM_VU_1: getaddrinfo hỗ trợ IPv4/IPv6 và tên máy chủ. */
+    /* getaddrinfo hỗ trợ IPv4/IPv6 và tên máy chủ; kết quả có thể nhiều địa chỉ. */
     struct addrinfo hints;
     struct addrinfo *addresses = NULL;
     struct addrinfo *address;
@@ -120,7 +124,7 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
-    /* NHIEM_VU_1: thử từng địa chỉ đến khi connect() thành công. */
+    /* Thử từng địa chỉ cho đến khi kết nối được; sau đó giải phóng danh sách. */
     int socket_fd = -1;
     for (address = addresses; address != NULL; address = address->ai_next) {
         socket_fd = socket(address->ai_family, address->ai_socktype,
@@ -159,6 +163,7 @@ int main(int argc, char **argv)
            fgets(command, sizeof(command), stdin) != NULL) {
         size_t length = strlen(command);
 
+        /* Đảm bảo lệnh gửi lên luôn kết thúc newline; bỏ phần dư nếu quá dài. */
         if (length > 0 && command[length - 1] == '\n') {
             /* fgets đã đọc \n; giữ nó làm delimiter của protocol. */
         } else {
@@ -179,6 +184,7 @@ int main(int argc, char **argv)
             break;
         }
 
+        /* Mỗi lệnh có ít nhất một dòng phản hồi trạng thái từ server. */
         status = receive_line(socket_fd, response);
         if (status != 1) {
             fprintf(stderr, "Connection closed or response is invalid\n");

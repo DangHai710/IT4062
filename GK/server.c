@@ -16,6 +16,7 @@
 #define MAX_LINE 1024
 #define PRODUCT_COUNT 3
 
+/* Thông tin một mặt hàng được server lưu trong bộ nhớ. */
 typedef struct {
     char id[4];
     char name[16];
@@ -27,6 +28,7 @@ typedef struct {
     int socket_fd;
 } ClientArgument;
 
+/* Dữ liệu mẫu của đề; mọi thao tác thay đổi tồn kho cần khóa inventory_mutex. */
 static Product products[PRODUCT_COUNT] = {
     {"P01", "Mouse", 100000, 10},
     {"P02", "Keyboard", 200000, 20},
@@ -37,6 +39,7 @@ static int active_clients;
 static pthread_mutex_t client_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t inventory_mutex = PTHREAD_MUTEX_INITIALIZER;
 
+/* Gửi toàn bộ buffer vì send() có thể chỉ gửi được một phần dữ liệu. */
 static int send_all(int socket_fd, const char *data, size_t length)
 {
     while (length > 0) {
@@ -59,6 +62,7 @@ static int send_line(int socket_fd, const char *line)
 }
 
 /* Returns 1 for a complete line, 0 for EOF/error, and -1 for an overlong line. */
+/* Đọc từng byte đến newline để tách đúng lệnh dù TCP chia/gộp gói tùy ý. */
 static int receive_line(int socket_fd, char line[MAX_LINE])
 {
     size_t length = 0;
@@ -93,6 +97,7 @@ static int receive_line(int socket_fd, char line[MAX_LINE])
 
 static int valid_account(const char *username)
 {
+    /* Tạo lần lượt user01..user32 để đối chiếu với tên đăng nhập được gửi lên. */
     char expected[8];
     for (int number = 1; number <= 32; number++) {
         snprintf(expected, sizeof(expected), "user%02d", number);
@@ -105,6 +110,7 @@ static int valid_account(const char *username)
 
 static int parse_quantity(const char *text, int *quantity)
 {
+    /* strtol giúp phát hiện chuỗi không phải số, số ngoài miền hoặc bị tràn. */
     char *end = NULL;
     errno = 0;
     long value = strtol(text, &end, 10);
@@ -118,6 +124,7 @@ static int parse_quantity(const char *text, int *quantity)
 
 static int find_product(const char *product_id)
 {
+    /* Trả về chỉ số trong mảng; -1 nghĩa là mã sản phẩm không tồn tại. */
     for (int index = 0; index < PRODUCT_COUNT; index++) {
         if (strcmp(products[index].id, product_id) == 0) {
             return index;
@@ -129,6 +136,7 @@ static int find_product(const char *product_id)
 static int send_product_list(int socket_fd)
 {
     Product snapshot[PRODUCT_COUNT];
+    /* Sao chép dữ liệu khi đang khóa, rồi nhả khóa trước khi gửi qua mạng. */
     pthread_mutex_lock(&inventory_mutex);
     memcpy(snapshot, products, sizeof(snapshot));
     pthread_mutex_unlock(&inventory_mutex);
@@ -151,12 +159,14 @@ static int send_product_list(int socket_fd)
 
 static void *handle_client(void *argument)
 {
+    /* Mỗi thread sở hữu socket của một client và trạng thái đăng nhập riêng. */
     ClientArgument *client_argument = argument;
     int socket_fd = client_argument->socket_fd;
     free(client_argument);
 
     char username[32] = "";
     char line[MAX_LINE];
+    /* Báo kết nối thành công trước khi bắt đầu nhận lệnh. */
     if (send_line(socket_fd, "200 OK\n") < 0) {
         goto cleanup;
     }
@@ -173,6 +183,7 @@ static void *handle_client(void *argument)
             continue;
         }
 
+        /* Tách lệnh và tham số theo khoảng trắng/tab để xử lý từng giao thức. */
         char *tokens[4];
         int token_count = 0;
         char *save_pointer = NULL;
@@ -193,6 +204,7 @@ static void *handle_client(void *argument)
         }
 
         if (strcmp(tokens[0], "LOGIN") == 0) {
+            /* LOGIN chỉ kiểm tra tài khoản mẫu và ghi username vào phiên này. */
             if (token_count != 2) {
                 if (send_line(socket_fd, "400 BAD_REQUEST\n") < 0) {
                     break;
@@ -208,6 +220,7 @@ static void *handle_client(void *argument)
                 }
             }
         } else if (strcmp(tokens[0], "LIST") == 0) {
+            /* LIST cần đăng nhập; danh sách được gửi thành nhiều dòng đến END. */
             if (token_count != 1) {
                 if (send_line(socket_fd, "400 BAD_REQUEST\n") < 0) {
                     break;
@@ -220,6 +233,7 @@ static void *handle_client(void *argument)
                 break;
             }
         } else if (strcmp(tokens[0], "ORDER") == 0) {
+            /* ORDER kiểm tra cú pháp, đăng nhập, mã hàng và tồn kho trước khi trừ. */
             int quantity;
             if (token_count != 3 || !parse_quantity(tokens[2], &quantity)) {
                 if (send_line(socket_fd, "400 BAD_REQUEST\n") < 0) {
@@ -255,6 +269,7 @@ static void *handle_client(void *argument)
                 }
             }
         } else if (strcmp(tokens[0], "QUIT") == 0) {
+            /* QUIT trả phản hồi thành công rồi thoát vòng lặp để đóng kết nối. */
             if (token_count != 1) {
                 if (send_line(socket_fd, "400 BAD_REQUEST\n") < 0) {
                     break;
@@ -269,6 +284,7 @@ static void *handle_client(void *argument)
     }
 
 cleanup:
+    /* Dọn socket và cập nhật số client kể cả khi kết nối bị ngắt bất ngờ. */
     close(socket_fd);
     pthread_mutex_lock(&client_mutex);
     active_clients--;
@@ -278,6 +294,7 @@ cleanup:
 
 static int parse_port(const char *text, unsigned short *port)
 {
+    /* Port TCP hợp lệ nằm trong khoảng 1..65535. */
     char *end = NULL;
     errno = 0;
     long value = strtol(text, &end, 10);
@@ -290,6 +307,7 @@ static int parse_port(const char *text, unsigned short *port)
 
 int main(int argc, char **argv)
 {
+    /* Server nhận đúng một tham số: cổng cần lắng nghe. */
     if (argc != 2) {
         fprintf(stderr, "Usage: %s <port>\n", argv[0]);
         return EXIT_FAILURE;
@@ -301,13 +319,16 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
+    /* Bỏ qua SIGPIPE để send() báo lỗi thay vì làm server bị dừng đột ngột. */
     signal(SIGPIPE, SIG_IGN);
+    /* Tạo socket IPv4/TCP để nhận các kết nối từ client. */
     int server_socket = socket(AF_INET, SOCK_STREAM, 0);
     if (server_socket < 0) {
         perror("socket");
         return EXIT_FAILURE;
     }
 
+    /* Cho phép khởi động lại server trên cùng cổng sau khi tiến trình cũ dừng. */
     int reuse_address = 1;
     if (setsockopt(server_socket, SOL_SOCKET, SO_REUSEADDR,
                    &reuse_address, sizeof(reuse_address)) < 0) {
@@ -316,6 +337,7 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
+    /* Lắng nghe trên mọi địa chỉ IPv4 của máy tại port được truyền vào. */
     struct sockaddr_in server_address;
     memset(&server_address, 0, sizeof(server_address));
     server_address.sin_family = AF_INET;
@@ -336,6 +358,7 @@ int main(int argc, char **argv)
 
     printf("TCP order server listening on port %u\n", (unsigned int)port);
     for (;;) {
+        /* accept() chờ client; mỗi kết nối hợp lệ sẽ được giao cho thread riêng. */
         int client_socket = accept(server_socket, NULL, NULL);
         if (client_socket < 0) {
             if (errno == EINTR) {
@@ -346,6 +369,7 @@ int main(int argc, char **argv)
             return EXIT_FAILURE;
         }
 
+        /* Kiểm tra/tăng bộ đếm trong vùng khóa để không nhận quá 32 client. */
         pthread_mutex_lock(&client_mutex);
         if (active_clients >= MAX_CLIENTS) {
             pthread_mutex_unlock(&client_mutex);
@@ -367,6 +391,7 @@ int main(int argc, char **argv)
         }
         argument->socket_fd = client_socket;
 
+        /* Thread detached tự thu hồi tài nguyên sau khi xử lý xong client. */
         pthread_attr_t attributes;
         int thread_error = pthread_attr_init(&attributes);
         if (thread_error == 0) {

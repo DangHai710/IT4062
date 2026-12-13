@@ -10,6 +10,7 @@
 
 #define MAX_LINE 1024
 
+/* Gửi đủ dữ liệu kể cả khi lần gọi send() đầu tiên gửi chưa hết. */
 static int send_all(int socket_fd, const char *data, size_t length)
 {
     while (length > 0) {
@@ -27,6 +28,7 @@ static int send_all(int socket_fd, const char *data, size_t length)
 }
 
 /* Returns 1 for a complete line, 0 for EOF/error, and -1 for an overlong line. */
+/* Giao thức dùng newline phân cách phản hồi; bỏ CR để hỗ trợ CRLF. */
 static int receive_line(int socket_fd, char line[MAX_LINE])
 {
     size_t length = 0;
@@ -61,6 +63,7 @@ static int receive_line(int socket_fd, char line[MAX_LINE])
 
 static int parse_port(const char *text, char **end, unsigned long *port)
 {
+    /* Kiểm tra cổng trước khi phân giải địa chỉ và kết nối. */
     errno = 0;
     unsigned long value = strtoul(text, end, 10);
     if (errno != 0 || *end == text || **end != '\0' ||
@@ -73,6 +76,7 @@ static int parse_port(const char *text, char **end, unsigned long *port)
 
 static int command_is(const char *line, const char *expected)
 {
+    /* Nhận diện lệnh LIST/QUIT để client biết cách đọc phản hồi nhiều dòng. */
     char copy[MAX_LINE];
     snprintf(copy, sizeof(copy), "%s", line);
     char *save_pointer = NULL;
@@ -83,6 +87,7 @@ static int command_is(const char *line, const char *expected)
 
 static void discard_input_line(void)
 {
+    /* Bỏ phần còn lại của lệnh quá dài để lần fgets() sau bắt đầu từ dòng mới. */
     int character;
     while ((character = getchar()) != '\n' && character != EOF) {
     }
@@ -90,6 +95,7 @@ static void discard_input_line(void)
 
 int main(int argc, char **argv)
 {
+    /* Client nhận địa chỉ server và port từ dòng lệnh. */
     if (argc != 3) {
         fprintf(stderr, "Usage: %s <server_ip> <port>\n", argv[0]);
         return EXIT_FAILURE;
@@ -102,6 +108,7 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
+    /* getaddrinfo cho phép dùng IPv4, IPv6 hoặc hostname. */
     struct addrinfo hints;
     memset(&hints, 0, sizeof(hints));
     hints.ai_family = AF_UNSPEC;
@@ -113,6 +120,7 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
+    /* Thử lần lượt các địa chỉ trả về cho đến khi connect() thành công. */
     int client_socket = -1;
     for (struct addrinfo *address = addresses;
          address != NULL;
@@ -134,6 +142,7 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
 
+    /* Server gửi dòng chào/trạng thái ngay sau khi kết nối. */
     char response[MAX_LINE];
     if (receive_line(client_socket, response) != 1) {
         fprintf(stderr, "Failed to receive server greeting\n");
@@ -146,6 +155,7 @@ int main(int argc, char **argv)
         return EXIT_SUCCESS;
     }
 
+    /* Vòng lặp nhập lệnh, gửi đi và nhận phản hồi từ server. */
     char command[MAX_LINE];
     while (printf("> "), fflush(stdout), fgets(command, sizeof(command), stdin) != NULL) {
         size_t length = strlen(command);
@@ -164,6 +174,7 @@ int main(int argc, char **argv)
             command[length++] = '\n';
         }
 
+        /* Ghi nhớ lệnh trước khi gửi vì server sẽ trả thêm các dòng nếu là LIST. */
         int is_list = command_is(command, "LIST");
         int is_quit = command_is(command, "QUIT");
         if (send_all(client_socket, command, length) < 0) {
@@ -178,6 +189,7 @@ int main(int argc, char **argv)
         }
         printf("%s\n", response);
 
+        /* LIST thành công gồm nhiều dòng sản phẩm, kết thúc bằng END. */
         if (is_list && strcmp(response, "200 OK") == 0) {
             for (;;) {
                 line_status = receive_line(client_socket, response);
@@ -193,6 +205,7 @@ int main(int argc, char **argv)
             }
         }
 
+        /* Chỉ rời vòng lặp khi server xác nhận QUIT thành công. */
         if (is_quit && strcmp(response, "200 OK") == 0) {
             break;
         }
